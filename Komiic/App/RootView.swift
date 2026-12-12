@@ -68,7 +68,9 @@ struct RootView: View {
                               height: geometry.size.height + insets.top + insets.bottom)
             let landscape = isPad && size.width > size.height
             let wideHeader = landscape && geometry.size.width >= 620
-            let bottomInset = isPad ? 0 : AppTabBar.phoneHeight + phoneTabPadding
+            // Measure the home indicator before extending the pager to the screen edge.
+            let phoneBarBottomPadding = insets.bottom + phoneTabPadding
+            let bottomInset = isPad ? 0 : AppTabBar.phoneHeight + phoneBarBottomPadding
             let tabletTopInset = isPad ? tabletTabBarHeight : 0
             navigation(landscape: landscape, wideHeader: wideHeader,
                        tabletTopInset: tabletTopInset, bottomInset: bottomInset)
@@ -86,9 +88,10 @@ struct RootView: View {
                     if !isPad {
                         AppTabBar(selected: selected, position: pagerPosition, isPad: false, select: selectTab)
                             .padding(.horizontal, 16)
-                            .padding(.bottom, phoneTabPadding)
+                            .padding(.bottom, phoneBarBottomPadding)
                     }
                 }
+                .ignoresSafeArea(.container, edges: isPad ? [] : .bottom)
                 .environment(\.comicGridColumns, ComicGridColumns.count(for: size, isPad: isPad))
                 .id(settings.contentMode)
         }
