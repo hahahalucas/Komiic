@@ -79,7 +79,7 @@ comics = [
     {"id": f"layout-{index}", "title": f"示例漫画 {index + 1:02}", "imageUrl": cover_urls[index % len(cover_urls)]}
     for index in range(30)
 ]
-key = hashlib.sha256(b"catalog:REGULAR:updated:guest:-1").hexdigest()
+key = hashlib.sha256(b"catalog:REGULAR:all:guest:-1").hexdigest()
 (directory / f"{key}.json").write_text(json.dumps({"comics": comics, "offset": len(comics), "hasMore": False}))
 PY
 

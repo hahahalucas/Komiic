@@ -188,6 +188,8 @@ struct RootView: View {
     private func navigation(landscape: Bool, wideHeader: Bool, tabletTopInset: CGFloat, bottomInset: CGFloat) -> some View {
         NavigationStack(path: path) {
             rootPages(wideHeader: wideHeader, tabletTopInset: tabletTopInset, bottomInset: bottomInset)
+                // NavigationStack restores the bottom inset here. Extend the pages before SlidingTabs clips them.
+                .ignoresSafeArea(.container, edges: isPad ? [] : .bottom)
                 .background(theme.canvas)
                 .toolbar(isAtRoot ? .hidden : .automatic, for: .navigationBar)
                 .navigationDestination(for: Comic.self) { comic in
