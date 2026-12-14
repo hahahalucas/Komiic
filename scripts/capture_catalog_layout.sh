@@ -4,6 +4,7 @@ set -euo pipefail
 
 OUTPUT_DIR="$1"
 mkdir -p "$OUTPUT_DIR/screenshots"
+if [[ "$2" == "start" ]]; then
 xcrun simctl list devices available --json > "$OUTPUT_DIR/devices.json"
 python3 - "$OUTPUT_DIR/devices.json" > "$OUTPUT_DIR/simulator-plan.txt" <<'PY'
 import json
@@ -14,12 +15,12 @@ with open(sys.argv[1]) as source:
     devices = json.load(source)["devices"]
 for runtime in sorted(devices, key=lambda name: tuple(map(int, re.findall(r"\d+", name))), reverse=True):
     match = re.search(r"\.iOS-(\d+)", runtime)
-    if not match or int(match[1]) < 26:
+    if not match or int(match[1]) != 26:
         continue
     phones = [d for d in devices[runtime] if d["name"].startswith("iPhone")]
     if phones:
         print(runtime, [d["name"] for d in phones], file=sys.stderr)
-        chosen = next((d for d in phones if "Pro Max" in d["name"]), phones[0])
+        chosen = next((d for d in phones if d["name"] in ("iPhone 16", "iPhone 16 Pro", "iPhone 17", "iPhone 17 Pro", "iPhone 15")), phones[0])
         print(chosen["name"].replace(" ", "-"), chosen["udid"])
         break
 else:
@@ -28,17 +29,20 @@ PY
 cat "$OUTPUT_DIR/simulator-plan.txt"
 xcrun simctl boot "$(awk 'NR==1 {print $2}' "$OUTPUT_DIR/simulator-plan.txt")" || true
 
+elif [[ "$2" == "build" ]]; then
 xcodebuild -quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug \
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-  -derivedDataPath "$OUTPUT_DIR/DerivedData" CODE_SIGNING_ALLOWED=NO build
+  -derivedDataPath "$OUTPUT_DIR/DerivedData" CODE_SIGNING_ALLOWED=NO ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES build
+elif [[ "$2" == "install" ]]; then
+read -r device_kind device_id < "$OUTPUT_DIR/simulator-plan.txt"
+xcrun simctl bootstatus "$device_id" -b
+xcrun simctl ui "$device_id" appearance light
+xcrun simctl install "$device_id" "$OUTPUT_DIR/DerivedData/Build/Products/Debug-iphonesimulator/Komiic.app"
+else
 APP="$OUTPUT_DIR/DerivedData/Build/Products/Debug-iphonesimulator/Komiic.app"
 BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APP/Info.plist")"
 
 while read -r device_kind device_id; do
-  xcrun simctl boot "$device_id" >/dev/null 2>&1 || true
-  xcrun simctl bootstatus "$device_id" -b
-  xcrun simctl ui "$device_id" appearance light
-  xcrun simctl install "$device_id" "$APP"
   DATA_DIR="$(xcrun simctl get_app_container "$device_id" "$BUNDLE_ID" data)"
 
   python3 - "$DATA_DIR" <<'PY'
@@ -82,7 +86,7 @@ key = hashlib.sha256(b"catalog:REGULAR:all:guest:-1").hexdigest()
 (directory / f"{key}.json").write_text(json.dumps({"comics": comics, "offset": len(comics), "hasMore": False}))
 PY
 
-  for mode in baseline inside viewport; do
+  for mode in "$2"; do
     echo "Rendering $device_kind $mode"
     dir="$DATA_DIR/Documents"
     out="$OUTPUT_DIR/screenshots/$device_kind-$mode"
@@ -105,5 +109,6 @@ PY
     xcrun simctl terminate "$device_id" "$BUNDLE_ID" || true
     for stage in 0 1 2 3 4; do mv "$dir/ack$stage" "$OUTPUT_DIR/$mode-$stage"; done
   done
-  xcrun simctl shutdown "$device_id"
+  if [[ "$2" == "viewport" ]]; then xcrun simctl shutdown "$device_id" || true; fi
 done < "$OUTPUT_DIR/simulator-plan.txt"
+fi
