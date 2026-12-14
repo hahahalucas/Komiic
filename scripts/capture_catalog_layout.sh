@@ -12,22 +12,21 @@ import sys
 
 with open(sys.argv[1]) as source:
     devices = json.load(source)["devices"]
-families = ("iPhone", "iPad")
 for runtime in sorted(devices, key=lambda name: tuple(map(int, re.findall(r"\d+", name))), reverse=True):
     match = re.search(r"\.iOS-(\d+)", runtime)
     if not match or int(match[1]) < 26:
         continue
-    plan = [
-        next((device["udid"] for device in devices[runtime] if device["name"].startswith(family)), None)
-        for family in families
-    ]
-    if all(plan):
-        for family, udid in zip(families, plan):
-            print(family, udid)
+    phones = [d for d in devices[runtime] if d["name"].startswith("iPhone")]
+    if phones:
+        print(runtime, [d["name"] for d in phones], file=sys.stderr)
+        chosen = next((d for d in phones if "Pro Max" in d["name"]), phones[0])
+        print(chosen["name"].replace(" ", "-"), chosen["udid"])
         break
 else:
-    raise SystemExit("The layout check needs iPhone and iPad simulators on iOS 26 or later.")
+    raise SystemExit("No iPhone simulator")
 PY
+cat "$OUTPUT_DIR/simulator-plan.txt"
+xcrun simctl boot "$(awk 'NR==1 {print $2}' "$OUTPUT_DIR/simulator-plan.txt")" || true
 
 xcodebuild -quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug \
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
@@ -79,13 +78,32 @@ comics = [
     {"id": f"layout-{index}", "title": f"示例漫画 {index + 1:02}", "imageUrl": cover_urls[index % len(cover_urls)]}
     for index in range(30)
 ]
-key = hashlib.sha256(b"catalog:REGULAR:updated:guest:-1").hexdigest()
+key = hashlib.sha256(b"catalog:REGULAR:all:guest:-1").hexdigest()
 (directory / f"{key}.json").write_text(json.dumps({"comics": comics, "offset": len(comics), "hasMore": False}))
 PY
 
-  xcrun simctl launch "$device_id" "$BUNDLE_ID"
-  sleep 5
-  xcrun simctl io "$device_id" screenshot "$OUTPUT_DIR/screenshots/Komiic-$device_kind.png"
-  xcrun simctl terminate "$device_id" "$BUNDLE_ID"
+  for mode in baseline inside viewport; do
+    echo "Rendering $device_kind $mode"
+    dir="$DATA_DIR/Documents"
+    out="$OUTPUT_DIR/screenshots/$device_kind-$mode"
+    mkdir -p "$dir"
+    xcrun simctl launch "$device_id" "$BUNDLE_ID" "-layout-$mode"
+    for stage in 0 1 2 3 4; do
+      for ((i=0;i<150;i++)); do
+        if [[ -f "$dir/stage$stage" || -f "$dir/failed" ]]; then break; fi
+        sleep 0.2
+      done
+      xcrun simctl io "$device_id" screenshot "$out-$stage.png"
+      if [[ ! -f "$dir/stage$stage" ]]; then
+        if [[ -f "$dir/failed" ]]; then cat "$dir/failed"; fi
+        exit 1
+      fi
+      mv "$dir/stage$stage" "$out.txt"
+      touch "$dir/ack$stage"
+    done
+    cat "$out.txt"
+    xcrun simctl terminate "$device_id" "$BUNDLE_ID" || true
+    for stage in 0 1 2 3 4; do mv "$dir/ack$stage" "$OUTPUT_DIR/$mode-$stage"; done
+  done
   xcrun simctl shutdown "$device_id"
 done < "$OUTPUT_DIR/simulator-plan.txt"

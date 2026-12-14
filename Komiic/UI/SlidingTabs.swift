@@ -46,8 +46,10 @@ struct SlidingTabs<Screen: View>: View {
 
     var body: some View {
         GeometryReader { viewport in
-            pager(size: viewport.size)
-                .frame(width: viewport.size.width, height: viewport.size.height)
+            let extra = ProcessInfo.processInfo.arguments.contains("-layout-viewport") ? viewport.safeAreaInsets.bottom : 0
+            let bounds = CGSize(width: viewport.size.width, height: viewport.size.height + extra)
+            pager(size: bounds)
+                .frame(width: bounds.width, height: bounds.height)
                 .clipped()
         }
     }

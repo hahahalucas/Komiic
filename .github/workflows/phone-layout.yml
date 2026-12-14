@@ -1,0 +1,23 @@
+name: Check phone tab bar on simulator
+on:
+  push:
+    branches: [codex/komiic-1.1.3-layout]
+permissions:
+  contents: read
+jobs:
+  phone:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Capture scrolling at the bottom safe area
+        run: bash scripts/capture_catalog_layout.sh "$RUNNER_TEMP/layout"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: phone-layout
+          path: ${{ runner.temp }}/layout/screenshots/
+          if-no-files-found: warn
+          retention-days: 3

@@ -188,6 +188,7 @@ struct RootView: View {
     private func navigation(landscape: Bool, wideHeader: Bool, tabletTopInset: CGFloat, bottomInset: CGFloat) -> some View {
         NavigationStack(path: path) {
             rootPages(wideHeader: wideHeader, tabletTopInset: tabletTopInset, bottomInset: bottomInset)
+                .ignoresSafeArea(.container, edges: ProcessInfo.processInfo.arguments.contains("-layout-inside") ? .bottom : [])
                 .background(theme.canvas)
                 .toolbar(isAtRoot ? .hidden : .automatic, for: .navigationBar)
                 .navigationDestination(for: Comic.self) { comic in

@@ -52,6 +52,9 @@ private struct AppContainerView: View {
             .tint(theme.accent)
             .preferredColorScheme(settings.theme.colorScheme)
             .task {
+                #if targetEnvironment(simulator)
+                Task { await inspectCatalogScroll() }
+                #endif
                 downloads.applyCachePolicy(settings.cachePolicy)
                 OrientationController.apply(settings.orientation)
             }
@@ -93,3 +96,55 @@ enum OrientationController {
         }
     }
 }
+
+#if targetEnvironment(simulator)
+@MainActor
+private func inspectCatalogScroll() async {
+    let documents = URL.documentsDirectory
+    func record(_ value: String, _ name: String) {
+        try? value.write(to: documents.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+    func pause(_ milliseconds: Int) async {
+        try? await Task.sleep(for: .milliseconds(milliseconds))
+    }
+    await pause(2400)
+    guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else {
+        record("No window", "failed")
+        return
+    }
+    func descendants(_ view: UIView) -> [UIView] {
+        [view] + view.subviews.flatMap { descendants($0) }
+    }
+    func describe(_ view: UIView) -> String {
+        let rect = view.convert(view.bounds, to: window)
+        var text = "\(type(of: view)) \(rect) bottom=\(rect.maxY) safe=\(view.safeAreaInsets) clips=\(view.clipsToBounds)"
+        if let scroll = view as? UIScrollView {
+            text += " content=\(scroll.contentSize) adjusted=\(scroll.adjustedContentInset) offset=\(scroll.contentOffset)"
+        }
+        return text
+    }
+    let views = descendants(window)
+    let scrolls = views.compactMap { $0 as? UIScrollView }
+    var log = ([window as UIView] + scrolls).map { describe($0) }.joined(separator: "\n") + "\n"
+    guard let feed = scrolls.first(where: { $0.contentSize.height > window.bounds.height * 1.3 && $0.convert($0.bounds, to: window).contains(CGPoint(x: window.bounds.midX, y: window.bounds.midY)) }) else {
+        record(log, "failed")
+        return
+    }
+    var view: UIView? = feed
+    while let v = view {
+        log += "  \(describe(v))\n"
+        view = v.superview
+    }
+    let end = feed.contentSize.height - feed.bounds.height + feed.adjustedContentInset.bottom
+    for (index, delta) in [CGFloat(0), 170, 210, 250, end + feed.adjustedContentInset.top].enumerated() {
+        feed.setContentOffset(CGPoint(x: 0, y: delta - feed.adjustedContentInset.top), animated: false)
+        await pause(700)
+        log += "position \(index) \(describe(feed))\n"
+        record(log, "stage\(index)")
+        for _ in 0..<150 {
+            if FileManager.default.fileExists(atPath: documents.appendingPathComponent("ack\(index)").path) { break }
+            await pause(100)
+        }
+    }
+}
+#endif
