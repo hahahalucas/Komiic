@@ -139,6 +139,8 @@ struct LiquidTabBar: UIViewRepresentable {
 
         func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
             guard AppTab.allCases.indices.contains(item.tag) else { return }
+            let log = URL.documentsDirectory.appendingPathComponent("select_\(AppTab.allCases[item.tag].rawValue)_\(Date().timeIntervalSince1970).txt")
+            try? Data().write(to: log)
             select(AppTab.allCases[item.tag])
         }
     }

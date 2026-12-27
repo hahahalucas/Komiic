@@ -23,10 +23,10 @@ final class BottomBarTests: XCTestCase {
         guard button(0).exists else { print(app.debugDescription); return }
         check(0,"home")
         let start = center(0)
-        let target = center(2).withOffset(CGVector(dx: -22, dy: 0))
+        let target = center(2).withOffset(CGVector(dx: -32, dy: 0))
         let flag = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("komiic-first-drag")
-        try Data("capture".utf8).write(to: flag)
-        start.press(forDuration: 0.65, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 6.5)
+        try Data(String(Date().timeIntervalSince1970).utf8).write(to: flag)
+        start.press(forDuration: 0.65, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 26.0)
         check(2,"library")
         XCTAssertTrue(app.staticTexts["我的书柜"].waitForExistence(timeout: 4))
         center(2).press(forDuration: 0.35, thenDragTo: center(1))
