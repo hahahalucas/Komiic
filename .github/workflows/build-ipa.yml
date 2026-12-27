@@ -1,41 +1,41 @@
-name: Komiic 1.1.4 build 36 Release startup check
+name: Release comparison on iPhone 14 Pro Max
 on:
   push:
     branches: [codex/komiic-1.1.4-layout]
 permissions:
   contents: read
 jobs:
-  layout:
-    runs-on: macos-26
-    timeout-minutes: 14
+  startup:
+    runs-on: macos-26-intel
+    timeout-minutes: 23
     steps:
       - uses: actions/checkout@v7
         with:
           ref: 2a47b55ece82ae2d84983983599a2cfb87f4a062
+          fetch-depth: 2
           persist-credentials: false
-      - name: Build iPhone simulator app
+      - name: Boot iPhone 14 Pro Max and compile unmodified build 36 for the simulator
         run: |
           set -euo pipefail
           xcodebuild -version
-          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
-          PHONE=$(python3 - "$RUNNER_TEMP/devices.json" <<'PY'
+          xcrun simctl list runtimes -j > "$RUNNER_TEMP/runtimes.json"
+          RUNTIME=$(python3 - "$RUNNER_TEMP/runtimes.json" <<'PY'
           import json,sys
-          with open(sys.argv[1]) as f: devices = json.load(f)["devices"]
-          phones = [dev for runtime in sorted(devices,reverse=True) if "iOS-26" in runtime or "iOS-27" in runtime for dev in devices[runtime] if dev["name"].startswith("iPhone")]
-          phone = next((dev for dev in phones if dev["name"]=="iPhone 17 Pro Max"),phones[0])
-          print(phone["udid"])
+          runtimes=json.load(open(sys.argv[1]))["runtimes"]
+          ios=[i for i in runtimes if "iOS-26" in i["identifier"] and i["isAvailable"]]
+          print(max(ios,key=lambda v:tuple(int(n) for n in v["version"].split(".")))["identifier"])
           PY
           )
-          xcrun simctl boot "$PHONE" >/dev/null 2>&1 &
+          DEVICE=$(xcrun simctl create "Komiic 14 Pro Max" com.apple.CoreSimulator.SimDeviceType.iPhone-14-Pro-Max "$RUNTIME")
+          echo "Testing with $RUNTIME and $DEVICE"
+          echo "PHONE=$DEVICE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$DEVICE" >/dev/null 2>&1 &
           mkdir -p build/screens
-          ARGS=(-quiet -project Komiic.xcodeproj -scheme Komiic -configuration Release -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO)
-          echo "PHONE=$PHONE" >> "$GITHUB_ENV"
           xcodebuild -quiet -project Komiic.xcodeproj -scheme Komiic -configuration Release -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath "$PWD/build/DD" ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
-      - name: Launch the release app twice and verify process survival
+      - name: Confirm Release cold launch and relaunch
         run: |
           set -euo pipefail
           xcrun simctl bootstatus "$PHONE" -b
-          xcrun simctl ui "$PHONE" appearance light
           APP=build/DD/Build/Products/Release-iphonesimulator/Komiic.app
           xcrun simctl install "$PHONE" "$APP"
           DATA_DIR="$(xcrun simctl get_app_container "$PHONE" com.example.Komiic data)"
@@ -79,22 +79,43 @@ jobs:
           key = hashlib.sha256(b"catalog:REGULAR:all:guest:-1").hexdigest()
           (directory / f"{key}.json").write_text(json.dumps({"comics": comics, "offset": len(comics), "hasMore": False}))
           PY
-          for pass in first second; do
-            status=$(xcrun simctl launch "$PHONE" com.example.Komiic)
-            pid=${status##* }
-            echo "Launched $pass process $pid"
+          for pass in fresh restored; do
+            launch=$(xcrun simctl launch "$PHONE" com.example.Komiic)
+            pid=${launch##* }
+            echo "Launched $pass $pid"
             sleep 12
             /bin/ps -p "$pid" -o pid,comm | grep Komiic
-            xcrun simctl io "$PHONE" screenshot "build/screens/$pass.png"
+            xcrun simctl io "$PHONE" screenshot "build/screens/36-$pass.png"
             xcrun simctl terminate "$PHONE" com.example.Komiic
           done
-      - name: Capture any simulator crash metadata
-        if: failure()
-        run: |
-          find ~/Library/Logs/DiagnosticReports -name 'Komiic*.ips' -print -exec head -c 6400 {} \; || true
       - uses: actions/upload-artifact@v7
-        if: always()
         with:
           name: Komiic-tab-check
           path: build/screens
           retention-days: 2
+      - name: Compare the former high refresh initialization in a simulator-only copy
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib,subprocess
+          for p in ["Komiic/UI/SlidingTabs.swift","Komiic/App/RootView.swift","Komiic.xcodeproj/project.pbxproj"]:
+              source=subprocess.check_output(["git","show","63fecdd36d2bdd75f6a8028a4e3e595755e6f486:"+p]).decode()
+              if p.endswith("SlidingTabs.swift"):
+                  source=source.replace("guard let screen = window?.windowScene?.screen, screen.maximumFramesPerSecond > 60 else", "guard window != nil else").replace("let peak = Float(min(120, screen.maximumFramesPerSecond))", "let peak = Float(120)")
+              pathlib.Path(p).write_text(source)
+          PY
+          xcodebuild -quiet -project Komiic.xcodeproj -scheme Komiic -configuration Release -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath "$PWD/build/DD" ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+          xcrun simctl install "$PHONE" build/DD/Build/Products/Release-iphonesimulator/Komiic.app
+          status=$(xcrun simctl launch "$PHONE" com.example.Komiic)
+          pid=${status##* }
+          sleep 12
+          if /bin/ps -p "$pid" -o pid,comm | grep Komiic; then
+            echo "Former override survived in simulator"
+          else
+            echo "Former override terminated in simulator"
+            xcrun simctl spawn "$PHONE" log show --style compact --last 90s --predicate 'process == "Komiic" AND (eventMessage CONTAINS[c] "exception" OR eventMessage CONTAINS[c] "assertion" OR eventMessage CONTAINS[c] "fatal error")' | tail -30
+          fi
+      - name: Inspect any Komiic crash reports
+        if: always()
+        run: |
+          find ~/Library/Logs/DiagnosticReports -name 'Komiic*.ips' -print -exec head -c 8500 {} \; || true
