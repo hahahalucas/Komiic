@@ -32,7 +32,6 @@ private enum MenuRoute: Hashable { case blocked, warnings }
 struct RootView: View {
     private let headerHeight: CGFloat = 58
     private let actionHeight: CGFloat = 48
-    private let phoneTabPadding: CGFloat = 6
 
     @EnvironmentObject private var content: AppContentStore
     @EnvironmentObject private var library: LibraryStore
@@ -68,8 +67,8 @@ struct RootView: View {
                               height: geometry.size.height + insets.top + insets.bottom)
             let landscape = isPad && size.width > size.height
             let wideHeader = landscape && geometry.size.width >= 620
-            // Measure the home indicator before extending the pager to the screen edge.
-            let phoneBarBottomPadding = insets.bottom + phoneTabPadding
+            // A floating bar sits inside the safe area, just above the home indicator.
+            let phoneBarBottomPadding = min(21, max(8, insets.bottom))
             let bottomInset = isPad ? 0 : AppTabBar.phoneHeight + phoneBarBottomPadding
             let tabletTopInset = isPad ? tabletTabBarHeight : 0
             navigation(landscape: landscape, wideHeader: wideHeader,
@@ -87,9 +86,21 @@ struct RootView: View {
                 .overlay(alignment: .bottom) {
                     if !isPad {
                         AppTabBar(selected: selected, position: pagerPosition, isPad: false,
-                                  select: selectTab, homePage: catalogPage)
+                                  select: selectTab, homePage: catalogPage,
+                                  phoneTint: settings.palette == .standard ? .blue : theme.accent)
                             .padding(.horizontal, 8)
                             .padding(.bottom, phoneBarBottomPadding)
+                            .background(alignment: .bottom) {
+                                // Fade the scrolling covers behind the glass without clipping them.
+                                LinearGradient(stops: [
+                                    .init(color: .clear, location: 0),
+                                    .init(color: theme.canvas.opacity(0.28), location: 0.35),
+                                    .init(color: theme.canvas.opacity(0.86), location: 1)
+                                ], startPoint: .top, endPoint: .bottom)
+                                .frame(height: bottomInset + 18)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                            }
                     }
                 }
                 .ignoresSafeArea(.container, edges: isPad ? [] : .bottom)
