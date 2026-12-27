@@ -86,9 +86,6 @@ struct RootView: View {
                 .overlay(alignment: .bottom) {
                     if !isPad {
                         phoneTabBar(bottomInset: bottomInset)
-                            .background {
-                                if #available(iOS 18.0, *) { TabRefreshPreference() }
-                            }
                             .background(alignment: .bottom) {
                                 // Fade the scrolling covers behind the glass without clipping them.
                                 LinearGradient(stops: [

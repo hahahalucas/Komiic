@@ -2,6 +2,16 @@ import XCTest
 @testable import Komiic
 
 final class TabScrubTests: XCTestCase {
+    func testInvalidProgressDoesNotSelectAnOutOfRangePage() {
+        let position = AppPagerPosition()
+        for value: CGFloat in [-1, .infinity, .nan, CGFloat(AppPage.ordered.count)] {
+            position.progress = value
+            XCTAssertNil(position.settledPage)
+        }
+        position.progress = 0
+        XCTAssertEqual(position.settledPage, .catalog(.all))
+    }
+
     func testFingerChoosesTheItemUnderneathAtRelease() {
         for (index, tab) in AppTab.allCases.enumerated() {
             let x = CGFloat(index) * 100

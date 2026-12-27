@@ -27,9 +27,10 @@ final class AppPagerPosition {
     var tabProgress: CGFloat { progress - catalogProgress }
     var homeOpacity: Double { opacity(for: .home) }
     var settledPage: AppPage? {
-        let index = progress.rounded()
-        guard abs(progress - index) < 0.01 else { return nil }
-        return AppPage.ordered[Int(index)]
+        let rounded = progress.rounded()
+        guard abs(progress - rounded) < 0.01, let index = Int(exactly: rounded),
+              AppPage.ordered.indices.contains(index) else { return nil }
+        return AppPage.ordered[index]
     }
 
     func opacity(for tab: AppTab) -> Double {
@@ -103,7 +104,7 @@ struct SlidingTabs<Screen: View>: View {
     private enum PagerSpace { case pages }
 }
 
-// UIKit owns the moving lens. Only a committed item selection reaches the pager.
+// UIKit owns the lens and its ProMotion timing. Only a committed selection reaches the pager.
 @available(iOS 26.0, *)
 struct LiquidTabBar: UIViewRepresentable {
     let selected: AppTab
@@ -125,8 +126,9 @@ struct LiquidTabBar: UIViewRepresentable {
     func updateUIView(_ bar: UITabBar, context: Context) {
         context.coordinator.select = select
         bar.tintColor = UIColor(tint)
-        if bar.selectedItem?.tag != selected.index {
-            bar.selectedItem = bar.items?[selected.index]
+        if bar.selectedItem?.tag != selected.index,
+           let item = bar.items?.first(where: { $0.tag == selected.index }) {
+            bar.selectedItem = item
         }
     }
 
@@ -140,36 +142,6 @@ struct LiquidTabBar: UIViewRepresentable {
         func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
             guard AppTab.allCases.indices.contains(item.tag) else { return }
             select(AppTab.allCases[item.tag])
-        }
-    }
-}
-
-// Ask for high refresh only when UIKit already has display updates to present.
-// No timer, per-frame SwiftUI state writes, or continuous redraws at rest.
-@available(iOS 18.0, *)
-struct TabRefreshPreference: UIViewRepresentable {
-    func makeUIView(context: Context) -> RefreshView {
-        let view = RefreshView()
-        view.isUserInteractionEnabled = false
-        return view
-    }
-
-    func updateUIView(_ view: RefreshView, context: Context) {}
-
-    final class RefreshView: UIView {
-        private var link: UIUpdateLink?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            link?.isEnabled = false
-            link = nil
-            guard let screen = window?.windowScene?.screen, screen.maximumFramesPerSecond > 60 else { return }
-            let peak = Float(min(120, screen.maximumFramesPerSecond))
-            let preference = UIUpdateLink(view: self)
-            preference.requiresContinuousUpdates = false
-            preference.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: peak, preferred: peak)
-            preference.isEnabled = true
-            link = preference
         }
     }
 }
