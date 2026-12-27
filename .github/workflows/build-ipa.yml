@@ -1,18 +1,18 @@
-name: Komiic 1.1.4 tab layout and geometry checks
+name: iPhone tab bar interaction check
 on:
   push:
     branches: [codex/komiic-1.1.4-layout]
 permissions:
   contents: read
 jobs:
-  layout:
+  drag:
     runs-on: macos-26
-    timeout-minutes: 14
+    timeout-minutes: 17
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Build iPhone simulator app
+      - name: Prepare simulator and run drag checks
         run: |
           set -euo pipefail
           xcodebuild -version
@@ -25,14 +25,15 @@ jobs:
           print(phone["udid"])
           PY
           )
-          xcrun simctl boot "$PHONE" || true
+          echo "PHONE=$PHONE" >> "$GITHUB_ENV"
           mkdir -p build/screens
           ARGS=(-quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO)
-          echo "PHONE=$PHONE" >> "$GITHUB_ENV"
-          xcodebuild "${ARGS[@]}" CODE_SIGNING_ALLOWED=NO build
-      - name: Load local covers and capture light and dark glass
+          xcodebuild -quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath "$PWD/build/DD" build-for-testing
+      - name: Launch iPhone and check bar
         run: |
           set -euo pipefail
+          ARGS=(-quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO)
+          xcrun simctl boot "$PHONE" || true
           xcrun simctl bootstatus "$PHONE" -b
           xcrun simctl ui "$PHONE" appearance light
           APP=build/DD/Build/Products/Debug-iphonesimulator/Komiic.app
@@ -81,17 +82,40 @@ jobs:
           xcrun simctl launch "$PHONE" com.example.Komiic
           sleep 4
           xcrun simctl io "$PHONE" screenshot build/screens/initial.png
-          xcrun simctl ui "$PHONE" appearance dark
-          sleep 2
-          xcrun simctl io "$PHONE" screenshot build/screens/dark.png
           xcrun simctl terminate "$PHONE" com.example.Komiic || true
+          echo "DATA_DIR=$DATA_DIR" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Komiic-resting-glass
+          path: build/screens/initial.png
+          retention-days: 2
+      - name: Verify committed selection and capture a held glass lens
+        run: |
+          set -euo pipefail
+          ARGS=(-quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO)
+          (
+            for n in {1..1200}; do
+              if compgen -G "$(dirname "$DATA_DIR")/*/Documents/komiic-first-drag" >/dev/null; then
+                sleep 2.2
+                xcrun simctl io "$PHONE" screenshot build/screens/held.png
+                break
+              fi
+              sleep .2
+            done
+          ) &
+          OBSERVER=$!
+          xcodebuild "${ARGS[@]}" -resultBundlePath "$PWD/build/tabs.xcresult" test-without-building
+          kill "$OBSERVER" 2>/dev/null || true
+      - name: Collect gesture screenshots
+        if: always()
+        run: |
+          if [ -d build/tabs.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path build/tabs.xcresult
+            xcrun xcresulttool export attachments --path build/tabs.xcresult --output-path build/screens/captures
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: Komiic-tab-check
           path: build/screens
           retention-days: 2
-      - name: Run tab geometry tests
-        timeout-minutes: 5
-        run: |
-          xcodebuild -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -only-testing:KomiicTests/TabScrubTests test
