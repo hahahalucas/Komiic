@@ -156,7 +156,7 @@ private struct PagerSlot<Screen: View>: View {
             .frame(width: width, height: height)
             .overlay {
                 // Defer heavy feeds until a swipe or a drag brings them near the viewport.
-                if loaded || (visible && scrub != nil) || abs(CGFloat(page.index) - position.progress) <= 1 {
+                if loaded || (visible && abs(CGFloat(page.index) - position.progress + offset) <= 1.1) {
                     screen()
                         .frame(width: width, height: height)
                         .clipped()
@@ -177,12 +177,15 @@ struct AppTabBar: View {
     let isPad: Bool
     let select: (AppTab) -> Void
     var homePage: CatalogPage = .all
+    var phoneTint: Color = .blue
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.komiicTheme) private var theme
     @GestureState private var pressed = false
+    private var inset: CGFloat { isPad ? 0 : 7 }
+    private var tint: Color { isPad ? theme.accent : phoneTint }
 
     var body: some View {
         surface
@@ -209,12 +212,12 @@ struct AppTabBar: View {
                 Button { select(tab) } label: {
                     layout {
                         Image(systemName: tab.symbol)
-                            .symbolVariant(!isPad && tab.index == highlightedIndex ? .fill : .none)
-                            .font(.system(size: isPad ? 16 : 22, weight: .medium))
+                            .symbolVariant(isPad ? .none : .fill)
+                            .font(.system(size: isPad ? 16 : 23, weight: .medium))
                         Text(tab.title).font((isPad ? Font.subheadline : .caption2).weight(isPad ? .medium : .semibold))
                             .lineLimit(1).minimumScaleFactor(0.75)
                     }
-                    .foregroundStyle(tab.index == highlightedIndex ? theme.accent : Color.primary)
+                    .foregroundStyle(tab.index == highlightedIndex ? tint : Color.primary)
                     .frame(maxWidth: .infinity, minHeight: isPad ? 44 : Self.phoneHeight - 8)
                     .contentShape(Rectangle())
                 }
@@ -223,6 +226,7 @@ struct AppTabBar: View {
             }
         }
         .buttonStyle(.plain)
+        .padding(.horizontal, inset)
         .background { indicator }
         .overlay {
             if !isPad {
@@ -248,8 +252,8 @@ struct AppTabBar: View {
 
     private func tabGesture(width: CGFloat) -> some Gesture {
         func scrub(_ value: DragGesture.Value) -> TabScrub {
-            TabScrub(home: homePage, startX: value.startLocation.x, x: value.location.x,
-                     width: width, rightToLeft: layoutDirection == .rightToLeft)
+            TabScrub(home: homePage, startX: value.startLocation.x - inset, x: value.location.x - inset,
+                     width: width - 2 * inset, rightToLeft: layoutDirection == .rightToLeft)
         }
         return DragGesture(minimumDistance: 0)
             .updating($pressed) { _, pressed, _ in pressed = true }
@@ -272,17 +276,17 @@ struct AppTabBar: View {
 
     private var indicator: some View {
         GeometryReader { geometry in
-            let width = geometry.size.width / CGFloat(AppTab.allCases.count)
+            let width = max(1, geometry.size.width - 2 * inset) / CGFloat(AppTab.allCases.count)
             let direction: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
             let lifted = pressed && !reduceMotion
-            let fill = Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.085)
+            let fill = Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.075)
             Capsule().fill(isPad ? theme.accent.opacity(0.18) : fill)
                 .overlay {
                     if lifted {
                         Capsule().strokeBorder(.white.opacity(0.55), lineWidth: 1)
                     }
                 }
-                .frame(width: width, height: geometry.size.height)
+                .frame(width: width + 2 * inset, height: geometry.size.height)
                 .scaleEffect(x: lifted ? 1.05 : 1, y: lifted ? 1.10 : 1)
                 .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: lifted)
                 .offset(x: position.tabProgress * width * direction)

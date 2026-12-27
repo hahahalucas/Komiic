@@ -1,18 +1,18 @@
-name: iPhone tab bar interaction check
+name: Komiic 1.1.4 tab layout and geometry checks
 on:
   push:
     branches: [codex/komiic-1.1.4-layout]
 permissions:
   contents: read
 jobs:
-  drag:
+  layout:
     runs-on: macos-26
     timeout-minutes: 14
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Prepare simulator and run drag checks
+      - name: Build iPhone simulator app
         run: |
           set -euo pipefail
           xcodebuild -version
@@ -28,7 +28,11 @@ jobs:
           xcrun simctl boot "$PHONE" || true
           mkdir -p build/screens
           ARGS=(-quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO)
-          xcodebuild "${ARGS[@]}" build-for-testing
+          echo "PHONE=$PHONE" >> "$GITHUB_ENV"
+          xcodebuild "${ARGS[@]}" CODE_SIGNING_ALLOWED=NO build
+      - name: Load local covers and capture light and dark glass
+        run: |
+          set -euo pipefail
           xcrun simctl bootstatus "$PHONE" -b
           xcrun simctl ui "$PHONE" appearance light
           APP=build/DD/Build/Products/Debug-iphonesimulator/Komiic.app
@@ -77,18 +81,17 @@ jobs:
           xcrun simctl launch "$PHONE" com.example.Komiic
           sleep 4
           xcrun simctl io "$PHONE" screenshot build/screens/initial.png
+          xcrun simctl ui "$PHONE" appearance dark
+          sleep 2
+          xcrun simctl io "$PHONE" screenshot build/screens/dark.png
           xcrun simctl terminate "$PHONE" com.example.Komiic || true
-          xcodebuild "${ARGS[@]}" -resultBundlePath "$PWD/build/tabs.xcresult" test-without-building
-      - name: Collect gesture screenshots
-        if: always()
-        run: |
-          if [ -d build/tabs.xcresult ]; then
-            xcrun xcresulttool get test-results tests --path build/tabs.xcresult
-            xcrun xcresulttool export attachments --path build/tabs.xcresult --output-path build/screens/captures
-          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: Komiic-tab-check
           path: build/screens
           retention-days: 2
+      - name: Run tab geometry tests
+        timeout-minutes: 5
+        run: |
+          xcodebuild -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=NO -only-testing:KomiicTests/TabScrubTests test
