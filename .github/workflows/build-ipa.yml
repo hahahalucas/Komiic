@@ -1,38 +1,19 @@
-name: iPhone tab bar interaction check
+name: Komiic 1.1.4 build 36 Release startup check
 on:
   push:
     branches: [codex/komiic-1.1.4-layout]
 permissions:
   contents: read
 jobs:
-  drag:
-    runs-on: macos-15
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
-    timeout-minutes: 21
+  layout:
+    runs-on: macos-26
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: 2a47b55ece82ae2d84983983599a2cfb87f4a062
           persist-credentials: false
-      - name: Check out the release commit separately
-        uses: actions/checkout@v7
-        with:
-          ref: 63fecdd36d2bdd75f6a8028a4e3e595755e6f486
-          path: release
-          persist-credentials: false
-      - name: Package the exact release commit with Xcode 26.3
-        id: ipa
-        working-directory: release
-        run: |
-          test "$(git rev-parse HEAD)" = "63fecdd36d2bdd75f6a8028a4e3e595755e6f486"
-          bash scripts/build_ipa.sh --skip-tests --unsigned
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Komiic-IPA-35-Xcode26.3
-          path: ${{ steps.ipa.outputs.ipa_path }}
-          compression-level: 0
-          retention-days: 7
-      - name: Prepare simulator and run drag checks
+      - name: Build iPhone simulator app
         run: |
           set -euo pipefail
           xcodebuild -version
@@ -45,18 +26,17 @@ jobs:
           print(phone["udid"])
           PY
           )
-          echo "PHONE=$PHONE" >> "$GITHUB_ENV"
+          xcrun simctl boot "$PHONE" >/dev/null 2>&1 &
           mkdir -p build/screens
-          ARGS=(-quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO)
-          xcodebuild -quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath "$PWD/build/DD" build-for-testing
-      - name: Launch iPhone and check bar
+          ARGS=(-quiet -project Komiic.xcodeproj -scheme Komiic -configuration Release -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO)
+          echo "PHONE=$PHONE" >> "$GITHUB_ENV"
+          xcodebuild -quiet -project Komiic.xcodeproj -scheme Komiic -configuration Release -sdk iphonesimulator -destination "generic/platform=iOS Simulator" -derivedDataPath "$PWD/build/DD" ARCHS="$(uname -m)" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO build
+      - name: Launch the release app twice and verify process survival
         run: |
           set -euo pipefail
-          ARGS=(-quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO)
-          xcrun simctl boot "$PHONE" || true
           xcrun simctl bootstatus "$PHONE" -b
           xcrun simctl ui "$PHONE" appearance light
-          APP=build/DD/Build/Products/Debug-iphonesimulator/Komiic.app
+          APP=build/DD/Build/Products/Release-iphonesimulator/Komiic.app
           xcrun simctl install "$PHONE" "$APP"
           DATA_DIR="$(xcrun simctl get_app_container "$PHONE" com.example.Komiic data)"
           python3 - "$DATA_DIR" <<'PY'
@@ -99,53 +79,19 @@ jobs:
           key = hashlib.sha256(b"catalog:REGULAR:all:guest:-1").hexdigest()
           (directory / f"{key}.json").write_text(json.dumps({"comics": comics, "offset": len(comics), "hasMore": False}))
           PY
-          xcrun simctl launch "$PHONE" com.example.Komiic
-          sleep 4
-          xcrun simctl io "$PHONE" screenshot build/screens/initial.png
-          xcrun simctl terminate "$PHONE" com.example.Komiic || true
-          echo "DATA_DIR=$DATA_DIR" >> "$GITHUB_ENV"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Komiic-resting-glass
-          path: build/screens/initial.png
-          retention-days: 2
-      - name: Verify committed selection and capture a held glass lens
+          for pass in first second; do
+            status=$(xcrun simctl launch "$PHONE" com.example.Komiic)
+            pid=${status##* }
+            echo "Launched $pass process $pid"
+            sleep 12
+            /bin/ps -p "$pid" -o pid,comm | grep Komiic
+            xcrun simctl io "$PHONE" screenshot "build/screens/$pass.png"
+            xcrun simctl terminate "$PHONE" com.example.Komiic
+          done
+      - name: Capture any simulator crash metadata
+        if: failure()
         run: |
-          set -euo pipefail
-          ARGS=(-quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO)
-          (
-            for n in {1..1200}; do
-              if compgen -G "$(dirname "$DATA_DIR")/*/Documents/komiic-first-drag" >/dev/null; then
-                sleep 4.0
-                xcrun simctl io "$PHONE" screenshot build/screens/held.png
-                break
-              fi
-              sleep .2
-            done
-          ) &
-          OBSERVER=$!
-          xcodebuild "${ARGS[@]}" -resultBundlePath "$PWD/build/tabs.xcresult" test-without-building
-          kill "$OBSERVER" 2>/dev/null || true
-      - name: Check selection timing during the long drag
-        if: always()
-        run: |
-          DATA_DIR="$(xcrun simctl get_app_container "$PHONE" com.example.Komiic data)"
-          python3 - "$DATA_DIR" <<'PY'
-          import pathlib,sys
-          root=pathlib.Path(sys.argv[1])
-          mark=next(root.parent.glob("*/Documents/komiic-first-drag"))
-          t=float(mark.read_text())
-          commits=sorted((float(p.stem.split("_")[-1]),p.stem.split("_")[1]) for p in (root/"Documents").glob("select_*.txt"))
-          print("Seconds from initial touch marker to each committed selection", [(round(s-t,3),name) for s,name in commits])
-          assert commits[0][0] - t >= 24 and commits[0][1]=="library"
-          PY
-      - name: Collect gesture screenshots
-        if: always()
-        run: |
-          if [ -d build/tabs.xcresult ]; then
-            xcrun xcresulttool get test-results tests --path build/tabs.xcresult
-            xcrun xcresulttool export attachments --path build/tabs.xcresult --output-path build/screens/captures
-          fi
+          find ~/Library/Logs/DiagnosticReports -name 'Komiic*.ips' -print -exec head -c 6400 {} \; || true
       - uses: actions/upload-artifact@v7
         if: always()
         with:
