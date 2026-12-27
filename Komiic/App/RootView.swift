@@ -86,8 +86,9 @@ struct RootView: View {
                 }
                 .overlay(alignment: .bottom) {
                     if !isPad {
-                        AppTabBar(selected: selected, position: pagerPosition, isPad: false, select: selectTab)
-                            .padding(.horizontal, 16)
+                        AppTabBar(selected: selected, position: pagerPosition, isPad: false,
+                                  select: selectTab, homePage: catalogPage)
+                            .padding(.horizontal, 8)
                             .padding(.bottom, phoneBarBottomPadding)
                     }
                 }
@@ -347,7 +348,7 @@ struct RootView: View {
     }
 
     private func didSettle(_ page: AppPage) {
-        guard isAtRoot, reader == nil, scenePhase == .active, page != activePage else { return }
+        guard pagerPosition.scrub == nil, isAtRoot, reader == nil, scenePhase == .active, page != activePage else { return }
         activate(page)
     }
 
@@ -369,6 +370,7 @@ struct RootView: View {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
+            pagerPosition.scrub = nil
             scrollPage = page
             pagerPosition.progress = CGFloat(page.index)
             activate(page)
@@ -376,8 +378,25 @@ struct RootView: View {
     }
 
     private func selectTab(_ tab: AppTab) {
-        guard tab != selected else { return }
-        move(to: page(for: tab))
+        let page = page(for: tab)
+        let position = pagerPosition
+        guard var scrub = position.scrub else {
+            if tab != selected { move(to: page) }
+            return
+        }
+        guard !reduceMotion, isAtRoot, paths[tab]?.isEmpty != false else {
+            jump(to: page)
+            return
+        }
+        // Finish the preview before changing the scroll anchor or the navigation path.
+        scrub.progress = CGFloat(tab.index)
+        scrub.isSettling = true
+        withAnimation(.snappy(duration: 0.2, extraBounce: 0), completionCriteria: .removed) {
+            position.scrub = scrub
+        } completion: {
+            guard pagerPosition === position, position.scrub == scrub else { return }
+            jump(to: page)
+        }
     }
 
     private func page(for tab: AppTab) -> AppPage {
