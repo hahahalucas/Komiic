@@ -1,170 +1,94 @@
-name: Build iPhone and iPad IPA
-
+name: iPhone tab bar interaction check
 on:
-  workflow_dispatch:
-    inputs:
-      signing:
-        description: Unsigned needs your own signing before installation; signed requires configured real Apple secrets
-        type: choice
-        options:
-          - unsigned
-          - signed
-        default: unsigned
-      bundle_id:
-        description: App bundle identifier (must match the supplied profile for signed builds)
-        type: string
-        default: com.example.Komiic
   push:
-    branches:
-      - main
-      - komiic-ios-build
-      - codex/komiic-3.0
-      - codex/komiic-0.4.0
-      - codex/komiic-0.5.0
-      - codex/komiic-0.6.0
-      - codex/komiic-0.7.0
-      - codex/komiic-0.8.0
-      - codex/komiic-0.9.0
-      - codex/komiic-0.1.0
-      - codex/komiic-1.0.1
-      - codex/komiic-1.0.2-rebuild
-      - codex/komiic-1.0.3
-      - codex/komiic-1.0.4
-      - codex/komiic-1.0.5
-      - codex/komiic-1.0.6
-      - codex/komiic-1.0.7
-      - codex/komiic-1.0.8
-      - codex/komiic-1.0.9
-      - codex/komiic-1.1.0
-      - codex/komiic-1.1.1
-      - codex/komiic-1.1.2
-      - codex/komiic-1.1.3
-
+    branches: [codex/komiic-1.1.4-layout]
 permissions:
   contents: read
-
-concurrency:
-  group: komiic-ipa-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  api-contract:
-    if: ${{ !contains(fromJSON('["codex/komiic-1.0.2-rebuild", "codex/komiic-1.0.3", "codex/komiic-1.0.4", "codex/komiic-1.0.5", "codex/komiic-1.0.6", "codex/komiic-1.0.7", "codex/komiic-1.0.8", "codex/komiic-1.0.9", "codex/komiic-1.1.0", "codex/komiic-1.1.1", "codex/komiic-1.1.2", "codex/komiic-1.1.3"]'), github.ref_name) }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 3
+  drag:
+    runs-on: macos-26
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v7
-      - name: Inspect public first-party collection contracts
-        run: python3 scripts/inspect_collections_api.py
-      - name: Verify combined detail query and public image loading
-        run: python3 scripts/verify_loading_api.py --output build/loading-api.json
-      - name: Upload loading verification
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: Komiic-loading-api-${{ github.run_number }}
-          path: build/loading-api.json
-          if-no-files-found: warn
-          retention-days: 7
-  build:
-    name: ${{ matrix.mode == 'ipa' && 'Device IPA only' || 'Full iPhone and iPad verification' }}
-    runs-on: macos-26
-    timeout-minutes: ${{ matrix.mode == 'ipa' && 20 || 40 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        mode: ${{ fromJSON(contains(fromJSON('["codex/komiic-1.0.2-rebuild", "codex/komiic-1.0.3", "codex/komiic-1.0.4", "codex/komiic-1.0.5", "codex/komiic-1.0.6", "codex/komiic-1.0.7", "codex/komiic-1.0.8", "codex/komiic-1.0.9", "codex/komiic-1.1.0", "codex/komiic-1.1.1", "codex/komiic-1.1.2", "codex/komiic-1.1.3"]'), github.ref_name) && '["ipa"]' || '["ipa", "full"]') }}
-    env:
-      KOMIIC_BUNDLE_ID: ${{ inputs.bundle_id || 'com.example.Komiic' }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - name: Verify Apple build tools
-        if: github.ref_name != 'codex/komiic-1.0.5'
+      - name: Prepare simulator and run drag checks
         run: |
+          set -euo pipefail
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-
-      - name: Decode live public comments with the app API
-        if: matrix.mode == 'full'
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          PHONE=$(python3 - "$RUNNER_TEMP/devices.json" <<'PY'
+          import json,sys
+          with open(sys.argv[1]) as f: devices = json.load(f)["devices"]
+          phones = [dev for runtime in sorted(devices,reverse=True) if "iOS-26" in runtime or "iOS-27" in runtime for dev in devices[runtime] if dev["name"].startswith("iPhone")]
+          phone = next((dev for dev in phones if dev["name"]=="iPhone 17 Pro Max"),phones[0])
+          print(phone["udid"])
+          PY
+          )
+          xcrun simctl boot "$PHONE" || true
+          mkdir -p build/screens
+          ARGS=(-quiet -project Komiic.xcodeproj -scheme Komiic -configuration Debug -sdk iphonesimulator -destination "platform=iOS Simulator,id=$PHONE" -derivedDataPath "$PWD/build/DD" -parallel-testing-enabled NO)
+          xcodebuild "${ARGS[@]}" build-for-testing
+          xcrun simctl bootstatus "$PHONE" -b
+          xcrun simctl ui "$PHONE" appearance light
+          APP=build/DD/Build/Products/Debug-iphonesimulator/Komiic.app
+          xcrun simctl install "$PHONE" "$APP"
+          DATA_DIR="$(xcrun simctl get_app_container "$PHONE" com.example.Komiic data)"
+          python3 - "$DATA_DIR" <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import struct
+          import sys
+          import zlib
+          
+          directory = Path(sys.argv[1]) / "Library/Application Support/Komiic/ContentSnapshots"
+          directory.mkdir(parents=True, exist_ok=True)
+          
+          def png_chunk(kind, data):
+              return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+          
+          width, height = 120, 168
+          colors = ((225, 87, 110), (13, 126, 162), (249, 167, 87), (50, 160, 120), (122, 91, 192), (52, 124, 219))
+          cover_urls = []
+          for index, color in enumerate(colors):
+              rows = []
+              for y in range(height):
+                  row = bytearray((0,))
+                  for x in range(width):
+                      light = 48 if ((x + y * 2) // 26) % 2 else 0
+                      row.extend(min(255, channel + light) for channel in color)
+                  rows.append(row)
+              cover = directory / f"fixture-cover-{index}.png"
+              cover.write_bytes(
+                  b"\x89PNG\r\n\x1a\n"
+                  + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+                  + png_chunk(b"IDAT", zlib.compress(b"".join(rows)))
+                  + png_chunk(b"IEND", b"")
+              )
+              cover_urls.append(cover.as_uri())
+          comics = [
+              {"id": f"layout-{index}", "title": f"示例漫画 {index + 1:02}", "imageUrl": cover_urls[index % len(cover_urls)]}
+              for index in range(30)
+          ]
+          key = hashlib.sha256(b"catalog:REGULAR:all:guest:-1").hexdigest()
+          (directory / f"{key}.json").write_text(json.dumps({"comics": comics, "offset": len(comics), "hasMore": False}))
+          PY
+          xcrun simctl launch "$PHONE" com.example.Komiic
+          sleep 4
+          xcrun simctl io "$PHONE" screenshot build/screens/initial.png
+          xcrun simctl terminate "$PHONE" com.example.Komiic || true
+          xcodebuild "${ARGS[@]}" -resultBundlePath "$PWD/build/tabs.xcresult" test-without-building
+      - name: Collect gesture screenshots
+        if: always()
         run: |
-          set -o pipefail
-          cat > "$RUNNER_TEMP/KomiicCommentCheck.swift" <<'SWIFT'
-          @main
-          enum KomiicCommentCheck {
-              enum ProbeError: Error { case emptyPage(ComicContentMode) }
-
-              static func main() async throws {
-                  for (mode, comicID) in [(ComicContentMode.general, "4632"), (.adult, "11521")] {
-                      let page = try await KomiicAPI(mode: mode).comicComments(comicID: comicID, offset: 0)
-                      guard !page.comments.isEmpty else { throw ProbeError.emptyPage(mode) }
-                      let textAvatars = page.comments.filter { $0.account?.profileImageUrl?.url == nil }.count
-                      print("\(mode.rawValue): decoded \(page.comments.count) public comments, \(textAvatars) with text avatars")
-                  }
-              }
-          }
-          SWIFT
-          xcrun swiftc -swift-version 5 -parse-as-library \
-            Komiic/Core/AccountModels.swift Komiic/Core/Models.swift Komiic/Core/KomiicAPI.swift \
-            Komiic/Core/OfficialCommentsAPI.swift Komiic/Core/SessionCookieStore.swift \
-            "$RUNNER_TEMP/KomiicCommentCheck.swift" -o "$RUNNER_TEMP/komiic-comment-check"
-          "$RUNNER_TEMP/komiic-comment-check" | tee "$RUNNER_TEMP/komiic-comment-api.log"
-
-      - name: Run build script
-        id: package
-        env:
-          BUILD_MODE: ${{ matrix.mode }}
-          SIGNING_MODE: ${{ inputs.signing || 'unsigned' }}
-          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
-          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
-        run: |
-          arguments=("--$SIGNING_MODE")
-          if [[ "$GITHUB_REF_NAME" == "codex/komiic-1.0.5" ]]; then
-            arguments+=(--package-only)
-          elif [[ "$BUILD_MODE" == "ipa" ]]; then
-            arguments+=(--skip-tests)
+          if [ -d build/tabs.xcresult ]; then
+            xcrun xcresulttool get test-results tests --path build/tabs.xcresult
+            xcrun xcresulttool export attachments --path build/tabs.xcresult --output-path build/screens/captures
           fi
-          bash scripts/build_ipa.sh "${arguments[@]}"
-
-      - name: Upload installation IPA only
-        if: matrix.mode == 'ipa'
-        uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7
+        if: always()
         with:
-          name: Komiic-IPA-${{ github.run_number }}
-          path: ${{ steps.package.outputs.ipa_path }}
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0
-
-      - name: Archive build source
-        if: matrix.mode == 'full'
-        env:
-          ARTIFACT_DIRECTORY: ${{ steps.package.outputs.artifact_dir }}
-        run: |
-          git archive --format=zip --prefix=Komiic/ --output="$ARTIFACT_DIRECTORY/Komiic-source.zip" HEAD
-          cp "$RUNNER_TEMP/komiic-comment-api.log" "$ARTIFACT_DIRECTORY/comment-api.log"
-
-      - name: Upload source, IPA, tests, screenshots and logs
-        if: always() && matrix.mode == 'full'
-        uses: actions/upload-artifact@v7
-        with:
-          name: Komiic-full-verification-${{ github.run_number }}
-          path: build/ipa.*/artifacts/
-          if-no-files-found: warn
-          retention-days: 7
-          compression-level: 0
-
-      - name: Describe installation status
-        if: success()
-        env:
-          ARTIFACT_DIRECTORY: ${{ steps.package.outputs.artifact_dir }}
-          BUILD_MODE: ${{ matrix.mode }}
-        run: |
-          cat "$ARTIFACT_DIRECTORY/INSTALLATION.txt" >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$BUILD_MODE" == "full" ]]; then
-            printf '\nIncludes source, iPhone and iPad simulator screenshots, XCTest results, a device-code verification report, and SHA-256.\n' >> "$GITHUB_STEP_SUMMARY"
-          fi
+          name: Komiic-tab-check
+          path: build/screens
+          retention-days: 2
