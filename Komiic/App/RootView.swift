@@ -85,11 +85,10 @@ struct RootView: View {
                 }
                 .overlay(alignment: .bottom) {
                     if !isPad {
-                        AppTabBar(selected: selected, position: pagerPosition, isPad: false,
-                                  select: selectTab, homePage: catalogPage,
-                                  phoneTint: settings.palette == .standard ? .blue : theme.accent)
-                            .padding(.horizontal, 8)
-                            .padding(.bottom, phoneBarBottomPadding)
+                        phoneTabBar(bottomInset: bottomInset)
+                            .background {
+                                if #available(iOS 18.0, *) { TabRefreshPreference() }
+                            }
                             .background(alignment: .bottom) {
                                 // Fade the scrolling covers behind the glass without clipping them.
                                 LinearGradient(stops: [
@@ -186,6 +185,20 @@ struct RootView: View {
     }
 
     private var isAtRoot: Bool { path.wrappedValue.isEmpty }
+
+    @ViewBuilder private func phoneTabBar(bottomInset: CGFloat) -> some View {
+        let tint: Color = settings.palette == .standard ? .blue : theme.accent
+        if #available(iOS 26.0, *) {
+            LiquidTabBar(selected: selected, tint: tint, select: selectPhoneTab)
+                .frame(maxWidth: .infinity)
+                .frame(height: bottomInset)
+        } else {
+            AppTabBar(selected: selected, position: pagerPosition, isPad: false,
+                      select: selectPhoneTab, phoneTint: tint)
+                .padding(.horizontal, 8)
+                .padding(.bottom, bottomInset - AppTabBar.phoneHeight)
+        }
+    }
 
     private func tabletTabBar(showActions: Bool) -> some View {
         AppTabBar(selected: selected, position: pagerPosition, isPad: true, select: selectTab)
@@ -359,7 +372,7 @@ struct RootView: View {
     }
 
     private func didSettle(_ page: AppPage) {
-        guard pagerPosition.scrub == nil, isAtRoot, reader == nil, scenePhase == .active, page != activePage else { return }
+        guard isAtRoot, reader == nil, scenePhase == .active, page != activePage else { return }
         activate(page)
     }
 
@@ -381,33 +394,20 @@ struct RootView: View {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) {
-            pagerPosition.scrub = nil
             scrollPage = page
             pagerPosition.progress = CGFloat(page.index)
             activate(page)
         }
     }
 
+    private func selectPhoneTab(_ tab: AppTab) {
+        guard tab != selected else { return }
+        jump(to: page(for: tab))
+    }
+
     private func selectTab(_ tab: AppTab) {
-        let page = page(for: tab)
-        let position = pagerPosition
-        guard var scrub = position.scrub else {
-            if tab != selected { move(to: page) }
-            return
-        }
-        guard !reduceMotion, isAtRoot, paths[tab]?.isEmpty != false else {
-            jump(to: page)
-            return
-        }
-        // Finish the preview before changing the scroll anchor or the navigation path.
-        scrub.progress = CGFloat(tab.index)
-        scrub.isSettling = true
-        withAnimation(.snappy(duration: 0.2, extraBounce: 0), completionCriteria: .removed) {
-            position.scrub = scrub
-        } completion: {
-            guard pagerPosition === position, position.scrub == scrub else { return }
-            jump(to: page)
-        }
+        guard tab != selected else { return }
+        move(to: page(for: tab))
     }
 
     private func page(for tab: AppTab) -> AppPage {
