@@ -55,7 +55,6 @@ struct RootView: View {
     @State private var started = false
     @State private var reader: ReaderLaunch?
     @State private var readerDismissal: (() -> Void)?
-    @State private var tabletTabBarHeight: CGFloat = 60
 
     private var selected: AppTab { activePage.tab }
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -67,39 +66,24 @@ struct RootView: View {
                               height: geometry.size.height + insets.top + insets.bottom)
             let landscape = isPad && size.width > size.height
             let wideHeader = landscape && geometry.size.width >= 620
-            // A floating bar sits inside the safe area, just above the home indicator.
-            let phoneBarBottomPadding = min(21, max(8, insets.bottom))
-            let bottomInset = isPad ? 0 : AppTabBar.phoneHeight + phoneBarBottomPadding
-            let tabletTopInset = isPad ? tabletTabBarHeight : 0
-            navigation(landscape: landscape, wideHeader: wideHeader,
-                       tabletTopInset: tabletTopInset, bottomInset: bottomInset)
-                .safeAreaPadding(.top, isAtRoot ? 0 : tabletTopInset)
-                .overlay(alignment: .top) {
-                    if isPad {
-                        tabletTabBar(showActions: wideHeader && isAtRoot)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                tabletTabBarHeight = height
-                            }
-                    }
-                }
+            let bottomInset = AppTabBar.height + min(21, max(8, insets.bottom))
+            navigation(landscape: landscape, wideHeader: wideHeader, bottomInset: bottomInset)
                 .overlay(alignment: .bottom) {
-                    if !isPad {
-                        phoneTabBar(bottomInset: bottomInset)
-                            .background(alignment: .bottom) {
-                                // Fade the scrolling covers behind the glass without clipping them.
-                                LinearGradient(stops: [
-                                    .init(color: .clear, location: 0),
-                                    .init(color: theme.canvas.opacity(0.28), location: 0.35),
-                                    .init(color: theme.canvas.opacity(0.86), location: 1)
-                                ], startPoint: .top, endPoint: .bottom)
-                                .frame(height: bottomInset + 18)
-                                .allowsHitTesting(false)
-                                .accessibilityHidden(true)
-                            }
-                    }
+                    bottomTabBar(bottomInset: bottomInset)
+                        .frame(maxWidth: isPad ? 436 : .infinity)
+                        .frame(maxWidth: .infinity)
+                        .background(alignment: .bottom) {
+                            LinearGradient(stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: theme.canvas.opacity(0.28), location: 0.35),
+                                .init(color: theme.canvas.opacity(0.86), location: 1)
+                            ], startPoint: .top, endPoint: .bottom)
+                            .frame(height: bottomInset + 18)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
                 }
-                .ignoresSafeArea(.container, edges: isPad ? [] : .bottom)
+                .ignoresSafeArea(.container, edges: .bottom)
                 .environment(\.comicGridColumns, ComicGridColumns.count(for: size, isPad: isPad))
                 .id(settings.contentMode)
         }
@@ -183,35 +167,24 @@ struct RootView: View {
 
     private var isAtRoot: Bool { path.wrappedValue.isEmpty }
 
-    @ViewBuilder private func phoneTabBar(bottomInset: CGFloat) -> some View {
+    @ViewBuilder private func bottomTabBar(bottomInset: CGFloat) -> some View {
         let tint: Color = settings.palette == .standard ? .blue : theme.accent
         if #available(iOS 26.0, *) {
-            LiquidTabBar(selected: selected, tint: tint, select: selectPhoneTab)
+            LiquidTabBar(selected: selected, tint: tint, select: selectTab)
                 .frame(maxWidth: .infinity)
                 .frame(height: bottomInset)
         } else {
-            AppTabBar(selected: selected, position: pagerPosition, isPad: false,
-                      select: selectPhoneTab, phoneTint: tint)
+            AppTabBar(selected: selected, position: pagerPosition, select: selectTab, tint: tint)
                 .padding(.horizontal, 8)
-                .padding(.bottom, bottomInset - AppTabBar.phoneHeight)
+                .padding(.bottom, bottomInset - AppTabBar.height)
         }
     }
 
-    private func tabletTabBar(showActions: Bool) -> some View {
-        AppTabBar(selected: selected, position: pagerPosition, isPad: true, select: selectTab)
-            .padding(.horizontal, showActions ? 116 : 12)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .trailing) {
-                if showActions { topActions(clear: true).padding(.trailing, 12) }
-            }
-    }
-
-    private func navigation(landscape: Bool, wideHeader: Bool, tabletTopInset: CGFloat, bottomInset: CGFloat) -> some View {
+    private func navigation(landscape: Bool, wideHeader: Bool, bottomInset: CGFloat) -> some View {
         NavigationStack(path: path) {
-            rootPages(wideHeader: wideHeader, tabletTopInset: tabletTopInset, bottomInset: bottomInset)
+            rootPages(wideHeader: wideHeader, bottomInset: bottomInset)
                 // NavigationStack restores the bottom inset here. Extend the pages before SlidingTabs clips them.
-                .ignoresSafeArea(.container, edges: isPad ? [] : .bottom)
+                .ignoresSafeArea(.container, edges: .bottom)
                 .background(theme.canvas)
                 .toolbar(isAtRoot ? .hidden : .automatic, for: .navigationBar)
                 .navigationDestination(for: Comic.self) { comic in
@@ -240,15 +213,13 @@ struct RootView: View {
         .environment(\.openReader) { presentReader($0) }
     }
 
-    private func rootPages(wideHeader: Bool, tabletTopInset: CGFloat, bottomInset: CGFloat) -> some View {
+    private func rootPages(wideHeader: Bool, bottomInset: CGFloat) -> some View {
         SlidingTabs(scrollPage: $scrollPage, position: pagerPosition, didSettle: didSettle) { page in
-            let headerInset: CGFloat = wideHeader ? (page.tab == .home ? 44 : 0) : headerHeight
-            screen(page, headerInset: tabletTopInset + headerInset, bottomInset: bottomInset)
+            screen(page, headerInset: wideHeader ? actionHeight : headerHeight, bottomInset: bottomInset)
                 .accessibilityHidden(activePage != page)
         }
         .overlay(alignment: .top) {
             header(wide: wideHeader)
-                .padding(.top, tabletTopInset)
         }
         .overlay(alignment: .bottomTrailing) {
             PagerFilterButton(selection: catalogSelection, position: pagerPosition)
@@ -277,18 +248,12 @@ struct RootView: View {
             let sections = Group {
                 if librarySection == .shelves { ShelvesView() } else { BookmarksView() }
             }
-            if isPad {
-                sections.safeAreaInset(edge: .top, spacing: 0) {
-                    picker.padding(.top, headerInset)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    picker
-                    sections
-                }
-                .padding(.top, headerInset)
-                .contentMargins(.bottom, bottomInset, for: .scrollContent)
+            VStack(spacing: 0) {
+                picker
+                sections
             }
+            .padding(.top, headerInset)
+            .contentMargins(.bottom, bottomInset, for: .scrollContent)
         case .account:
             AccountView(onOpenFavorites: { open(.favorites) },
                         onOpenBookmarks: { librarySection = .bookmarks; open(.library) },
@@ -303,9 +268,9 @@ struct RootView: View {
         PagerHeader(catalogPage: catalogPage, position: pagerPosition, selection: catalogSelection,
                     wide: wide, adult: settings.contentMode == .adult, select: { move(to: .catalog($0)) })
             .padding(.horizontal, 12)
-            .frame(height: wide ? 44 : headerHeight)
+            .frame(height: wide ? actionHeight : headerHeight)
             .overlay(alignment: .trailing) {
-                if !wide { topActions(clear: false).padding(.trailing, 12) }
+                topActions(clear: wide).padding(.trailing, 12)
             }
             .background {
                 if !wide {
@@ -314,7 +279,7 @@ struct RootView: View {
                             LinearGradient(stops: [.init(color: .black, location: 0.78), .init(color: .clear, location: 1)],
                                            startPoint: .top, endPoint: .bottom)
                         }
-                        .ignoresSafeArea(.container, edges: isPad ? [] : .top)
+                        .ignoresSafeArea(.container, edges: .top)
                         .allowsHitTesting(false)
                 }
             }
@@ -397,14 +362,9 @@ struct RootView: View {
         }
     }
 
-    private func selectPhoneTab(_ tab: AppTab) {
-        guard tab != selected else { return }
-        jump(to: page(for: tab))
-    }
-
     private func selectTab(_ tab: AppTab) {
         guard tab != selected else { return }
-        move(to: page(for: tab))
+        jump(to: page(for: tab))
     }
 
     private func page(for tab: AppTab) -> AppPage {

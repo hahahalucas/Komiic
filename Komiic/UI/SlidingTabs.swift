@@ -115,6 +115,11 @@ struct LiquidTabBar: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITabBar {
         let bar = UITabBar()
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // Match the phone's stacked labels without changing the content's size class.
+            bar.traitOverrides.horizontalSizeClass = .compact
+            bar.itemPositioning = .fill
+        }
         bar.items = AppTab.allCases.map { tab in
             let symbol = UIImage(systemName: tab.symbol + ".fill") ?? UIImage(systemName: tab.symbol)
             return UITabBarItem(title: tab.title, image: symbol, tag: tab.index)
@@ -159,13 +164,12 @@ struct TabScrub: Equatable {
 }
 
 struct AppTabBar: View {
-    static let phoneHeight: CGFloat = 62
+    static let height: CGFloat = 62
 
     let selected: AppTab
     let position: AppPagerPosition
-    let isPad: Bool
     let select: (AppTab) -> Void
-    var phoneTint: Color = .blue
+    let tint: Color
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -173,12 +177,10 @@ struct AppTabBar: View {
     @Environment(\.komiicTheme) private var theme
     @GestureState private var scrub: TabScrub?
     private var highlight: CGFloat { scrub?.progress ?? position.tabProgress }
-    private var inset: CGFloat { isPad ? 0 : 7 }
-    private var tint: Color { isPad ? theme.accent : phoneTint }
+    private let inset: CGFloat = 7
 
     var body: some View {
         surface
-            .frame(maxWidth: isPad ? 420 : .infinity)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("主标签页")
     }
@@ -186,28 +188,25 @@ struct AppTabBar: View {
     @ViewBuilder private var surface: some View {
         if reduceTransparency {
             buttons.background(theme.card, in: Capsule())
-        } else if #available(iOS 26.0, *) {
-            buttons.glassEffect(.regular.interactive(), in: Capsule())
         } else {
-            buttons.background(isPad ? .ultraThinMaterial : .regularMaterial, in: Capsule())
+            buttons.background(.regularMaterial, in: Capsule())
         }
     }
 
     private var buttons: some View {
-        let layout = isPad ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 2))
         let highlightedIndex = Int(highlight.rounded())
         return HStack(spacing: 0) {
             ForEach(AppTab.allCases) { tab in
                 Button { select(tab) } label: {
-                    layout {
+                    VStack(spacing: 2) {
                         Image(systemName: tab.symbol)
-                            .symbolVariant(isPad ? .none : .fill)
-                            .font(.system(size: isPad ? 16 : 23, weight: .medium))
-                        Text(tab.title).font((isPad ? Font.subheadline : .caption2).weight(isPad ? .medium : .semibold))
+                            .symbolVariant(.fill)
+                            .font(.system(size: 23, weight: .medium))
+                        Text(tab.title).font(.caption2.weight(.semibold))
                             .lineLimit(1).minimumScaleFactor(0.75)
                     }
                     .foregroundStyle(tab.index == highlightedIndex ? tint : Color.primary)
-                    .frame(maxWidth: .infinity, minHeight: isPad ? 44 : Self.phoneHeight - 8)
+                    .frame(maxWidth: .infinity, minHeight: Self.height - 8)
                     .contentShape(Rectangle())
                 }
                 .accessibilityLabel(tab.title)
@@ -218,16 +217,14 @@ struct AppTabBar: View {
         .padding(.horizontal, inset)
         .background { indicator }
         .overlay {
-            if !isPad {
-                // One touch surface keeps ownership when the finger crosses button boundaries.
-                // The buttons remain available to VoiceOver and keyboard users.
-                GeometryReader { geometry in
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .gesture(tabGesture(width: geometry.size.width))
-                }
-                .accessibilityHidden(true)
+            // One touch surface keeps ownership when the finger crosses button boundaries.
+            // The buttons remain available to VoiceOver and keyboard users.
+            GeometryReader { geometry in
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(tabGesture(width: geometry.size.width))
             }
+            .accessibilityHidden(true)
         }
         .sensoryFeedback(.selection, trigger: highlightedIndex) { _, _ in scrub != nil }
         .padding(4)
@@ -243,7 +240,7 @@ struct AppTabBar: View {
                 state = preview(value)
             }
             .onEnded { value in
-                guard abs(value.translation.height) <= Self.phoneHeight else { return }
+                guard abs(value.translation.height) <= Self.height else { return }
                 select(preview(value).tab)
             }
     }
@@ -254,7 +251,7 @@ struct AppTabBar: View {
             let direction: CGFloat = layoutDirection == .rightToLeft ? -1 : 1
             let lifted = scrub != nil && !reduceMotion
             let fill = Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.075)
-            Capsule().fill(isPad ? theme.accent.opacity(0.18) : fill)
+            Capsule().fill(fill)
                 .overlay {
                     if lifted {
                         Capsule().strokeBorder(.white.opacity(0.55), lineWidth: 1)
